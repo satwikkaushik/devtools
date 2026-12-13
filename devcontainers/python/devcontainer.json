@@ -1,0 +1,152 @@
+// Hardened Python devcontainer.
+// Tuned for rootless Podman, works with Docker too.
+//
+// Format reference: https://containers.dev/implementors/json_reference/
+// Base image: https://github.com/devcontainers/images/tree/main/src/python
+//
+// Design goal: minimize runtime privileges while preserving the everyday
+// Python development workflow using uv, Ruff and ty.
+{
+    "name": "Python 3.13 Hardened",
+    // TOOLCHAIN: build on Microsoft's official Python 3.13 Trixie image.
+    // uv, Ruff and ty are provisioned at image build time.
+    "build": {
+        "dockerfile": "Dockerfile",
+        "context": "."
+    },
+    // PRIVILEGE: run both the container and VS Code as a non-root user.
+    "containerUser": "vscode",
+    "remoteUser": "vscode",
+    // Let Podman handle UID/GID mapping.
+    // Avoid runtime UID/GID modifications by Dev Containers.
+    "updateRemoteUserUID": false,
+    // Reap zombie processes created by language servers,
+    // development servers and test runners.
+    "init": true,
+    // No additional third-party Dev Container features.
+    "features": {},
+    "runArgs": [
+        // ROOTLESS PODMAN: preserve host UID/GID mapping.
+        // Map the Podman user to the image's vscode user (1000:1000).
+        // Docker users:
+        // Remove this argument and consider enabling updateRemoteUserUID
+        // to match the host user on native Linux installations.
+        "--userns=keep-id:uid=1000,gid=1000",
+        // Prevent privilege escalation through setuid binaries
+        // and file capabilities. Runtime sudo is intentionally blocked.
+        "--security-opt=no-new-privileges:true",
+        // Python development does not normally require Linux capabilities.
+        "--cap-drop=ALL",
+        // Protect against fork bombs and runaway processes.
+        "--pids-limit=4096"
+        // Optional resource limits:
+        // ,"--memory=8g"
+        // ,"--cpus=4"
+        // Optional offline isolation.
+        // Blocks dependency downloads and network-dependent applications.
+        // ,"--network=none"
+    ],
+    // CACHE ISOLATION: each project gets its own uv dependency cache.
+    // The cache survives container rebuilds without being shared
+    // between unrelated projects.
+    //
+    // Never mount the Docker or Podman engine socket.
+    "mounts": [
+        "source=uv-cache-${devcontainerId},target=/home/vscode/.cache/uv,type=volume"
+    ],
+    "containerEnv": {
+        // Use the Python interpreter supplied by the base image.
+        // Prevent uv from automatically downloading other interpreters.
+        "UV_PYTHON_DOWNLOADS": "never",
+        "UV_PYTHON_PREFERENCE": "only-system",
+        // Explicit project-specific dependency cache.
+        "UV_CACHE_DIR": "/home/vscode/.cache/uv",
+        // Cache and workspace are separate filesystems.
+        // Copy files rather than attempting cross-filesystem hardlinks.
+        "UV_LINK_MODE": "copy",
+        // Prevent Python's default user-site packages from affecting
+        // normal interpreter execution.
+        "PYTHONNOUSERSITE": "1",
+        // Write application output immediately.
+        "PYTHONUNBUFFERED": "1",
+        // Avoid pip's automatic version-check network requests.
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        // Avoid accidentally installing packages outside a virtualenv
+        // using pip. uv project management is unaffected.
+        "PIP_REQUIRE_VIRTUALENV": "1"
+    },
+    // Disable automatic port forwarding.
+    // Each project should explicitly declare the ports it needs.
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                // Python interpreter, testing and execution integration.
+                "ms-python.python",
+                // Python environment management with uv support.
+                "ms-python.vscode-python-envs",
+                // Python debugging.
+                "ms-python.debugpy",
+                // Official Astral Ruff extension.
+                "charliermarsh.ruff",
+                // Official Astral ty extension.
+                "astral-sh.ty",
+                // Exclude unnecessary inherited extensions.
+                "-dbaeumer.vscode-eslint",
+                "-ms-python.autopep8",
+                "-ms-python.vscode-pylance"
+            ],
+            "settings": {
+                // Container
+                "remote.autoForwardPorts": false,
+                // Python
+                "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+                "python.languageServer": "None",
+                // Python Environments + uv
+                "python-envs.alwaysUseUv": true,
+                "python-envs.terminal.autoActivationType": "command",
+                // ty
+                "ty.path": [
+                    "/usr/local/bin/ty"
+                ],
+                "ty.disableLanguageServices": false,
+                "ty.diagnosticMode": "workspace",
+                "ty.completions.autoImport": true,
+                "ty.completions.completeFunctionParentheses": true,
+                "ty.showSyntaxErrors": false,
+                "ty.experimental.useUv": "off",
+                // Ruff
+                "ruff.enable": true,
+                "ruff.path": [
+                    "/usr/local/bin/ruff"
+                ],
+                "ruff.lint.enable": true
+            }
+        }
+    },
+    // No automatic dependency installation.
+    // No project initialization or modification.
+    // Verify only the development environment itself.
+    "postCreateCommand": "python --version && uv --version && ruff --version && ty --version && test \"$(id -u)\" -ne 0 && test -w \"$HOME/.cache\" && test -w \"$UV_CACHE_DIR\" && echo 'Devcontainer sanity checks passed.'",
+    // PROJECT-SPECIFIC CONFIGURATION:
+    // FastAPI:
+    // ,"forwardPorts": [8000]
+}
+// ---------------------------------------------------------------------------
+// HOST-SIDE HARDENING
+// ---------------------------------------------------------------------------
+//
+// 1. Use rootless Podman.
+//
+// 2. Never mount the container engine socket.
+//
+// 3. Avoid exposing unnecessary SSH keys and Git credentials.
+//
+// 4. Keep VS Code Workspace Trust enabled.
+//
+// 5. Install only trusted extensions inside the container.
+//
+// 6. Pin base image digests and development tool versions.
+//
+// 7. Scan the resulting container image for vulnerabilities.
+//
+// 8. Do not disable seccomp or SELinux confinement globally.
